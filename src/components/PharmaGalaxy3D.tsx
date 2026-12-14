@@ -22,6 +22,9 @@ export interface GalaxyTooltip {
 }
 
 export interface GalaxyStoryboardState {
+  galaxyScale?: number;
+  sceneFloat?: number;
+  domWeights?: Record<string, number> | null;
   viewOffsetX: number;
   viewOffsetY: number;
   distScale: number;
@@ -29,7 +32,14 @@ export interface GalaxyStoryboardState {
   elevation: number;
   globalOpacity: number;
   highlightDoms: string[] | null;
-  labelMode: 'screen1' | 'focusedNodesOnly' | 'none';
+  highlightNodes?: string[] | null;
+  highlightOrbitDoms?: string[] | null;
+  focusPairFrom?: string[] | null;
+  focusPairTo?: string[] | null;
+  focusPairT?: number;
+  labelMode: 'screen1' | 'focusedCluster' | 'focusedNodesOnly' | 'spotlight' | 'none';
+  labelDoms?: string[] | null;
+  labelNodes?: string[] | null;
   maxNodeLabels?: number;
   interactiveHero?: boolean;
   interactivePick?: boolean;
@@ -166,8 +176,8 @@ void main(){
   vec3 lit = base * (0.16 + 1.25 * d) + mix(uCol, vec3(1.0), 0.5) * fres * (0.2 + 0.75 * d);
   lit += vec3(pow(max(dot(N, normalize(L + V)), 0.0), 36.0) * 0.32);
   vec3 sun = uCol * (0.95 + 0.75 * pow(nv, 1.5)) + vec3(0.28) * pow(nv, 4.0);
-  vec3 c = mix(lit, sun, uSun) * mix(0.1, 1.0, uDim) * (1.0 + uHi * 0.22);
-  c = mix(uBg, c, uGlobalAlpha);
+  vec3 litCol = mix(lit, sun, uSun) * (1.0 + uHi * 0.22);
+  vec3 c = mix(uBg, litCol, clamp(uDim, 0.0, 1.0) * uGlobalAlpha);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
 }`;
@@ -616,6 +626,10 @@ export default function PharmaGalaxy3D({
     const nearStars = makePoints(260, skyFill(2300, 1500), 4.8, 0.72, false);
     scene.add(nearStars);
 
+    const galaxyRoot = new THREE.Group();
+    galaxyRoot.scale.setScalar(propsRef.current.storyboard?.galaxyScale ?? 1);
+    scene.add(galaxyRoot);
+
     const mintCore = new THREE.Color('#33D2CF');
     const indigoArm = new THREE.Color('#5B57D9');
     const R1 = ext * 1.5;
@@ -637,12 +651,12 @@ export default function PharmaGalaxy3D({
       0.56,
       true,
     );
-    scene.add(dust);
+    galaxyRoot.add(dust);
 
     const coreGlow = makeSprite(TX.soft, new THREE.Color('#0B9E9B'), 0.036);
     coreGlow.scale.set(ext * 1.15, ext * 1.15, 1);
     coreGlow.renderOrder = -2;
-    scene.add(coreGlow);
+    galaxyRoot.add(coreGlow);
 
     // Build planetary systems, spheres, rings, dashed sprites
     const sphereGeo = new THREE.SphereGeometry(1, 44, 30);
@@ -653,7 +667,7 @@ export default function PharmaGalaxy3D({
       aura.position.copy(s.pos);
       aura.scale.set(s.rad * 3.4, s.rad * 3.4, 1);
       aura.renderOrder = -1;
-      scene.add(aura);
+      galaxyRoot.add(aura);
       s.aura = aura;
 
       s.orbits = s.rr.map((r) => {
@@ -673,7 +687,7 @@ export default function PharmaGalaxy3D({
         );
         o.position.copy(s.pos);
         o.quaternion.copy(s.q);
-        scene.add(o);
+        galaxyRoot.add(o);
         return o;
       });
     });
@@ -739,7 +753,7 @@ export default function PharmaGalaxy3D({
       }
       place(n);
       g.position.copy(n.pos);
-      scene.add(g);
+      galaxyRoot.add(g);
     });
 
     const makeLineBucket = (width: number): LineBucket => {
@@ -758,7 +772,7 @@ export default function PharmaGalaxy3D({
       m.resolution.set(W, H);
       const o = new LineSegments2(g, m);
       o.frustumCulled = false;
-      scene.add(o);
+      galaxyRoot.add(o);
       return {
         o,
         g,
@@ -789,12 +803,12 @@ export default function PharmaGalaxy3D({
     );
     sparks.frustumCulled = false;
     sparksGeo.setDrawRange(0, 0);
-    scene.add(sparks);
+    galaxyRoot.add(sparks);
 
     const selRing = makeSprite(TX.ring, new THREE.Color('#ffffff'), 0.85, false);
     selRing.visible = false;
     selRing.material.depthTest = false;
-    scene.add(selRing);
+    galaxyRoot.add(selRing);
 
     // Post-processing
     const composer = new EffectComposer(renderer);
@@ -809,8 +823,26 @@ export default function PharmaGalaxy3D({
     const ca = new THREE.Vector3();
     const cb = new THREE.Vector3();
     const cc = new THREE.Vector3();
+    const _lookFrom = new THREE.Vector3();
+    const _lookTo = new THREE.Vector3();
+    const _desiredLook = new THREE.Vector3();
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
+
+    const centroidOf = (doms: string[] | null | undefined, out: THREE.Vector3) => {
+      if (!doms || !doms.length) return out.set(0, 0, 0);
+      out.set(0, 0, 0);
+      let count = 0;
+      for (let i = 0; i < sys.length; i++) {
+        if (doms.includes(sys[i].d)) {
+          out.add(sys[i].pos);
+          count++;
+        }
+      }
+      const gs = propsRef.current.storyboard?.galaxyScale ?? 1;
+      if (count > 0) out.multiplyScalar(gs / count);
+      return out;
+    };
 
     let hoverId: string | null = null;
     let dirty = true;
@@ -981,11 +1013,13 @@ export default function PharmaGalaxy3D({
     });
 
     const project = (p: THREE.Vector3, out: { sx: number; sy: number; vis: boolean; dist: number }) => {
-      tmp2.copy(p).project(cam);
+      const gs = propsRef.current.storyboard?.galaxyScale ?? 1;
+      tmp2.copy(p).multiplyScalar(gs);
+      out.dist = cam.position.distanceTo(tmp2);
+      tmp2.project(cam);
       out.sx = (tmp2.x * 0.5 + 0.5) * W;
       out.sy = (-tmp2.y * 0.5 + 0.5) * H;
       out.vis = tmp2.z < 1 && tmp2.z > -1;
-      out.dist = cam.position.distanceTo(p);
     };
 
     const layoutLabels = () => {
@@ -997,10 +1031,15 @@ export default function PharmaGalaxy3D({
         storyboard: sb,
       } = propsRef.current;
 
+      const gs = sb?.galaxyScale ?? 1;
       const labelMode = sb?.labelMode ?? 'screen1';
       const maxNodeLabels = sb?.maxNodeLabels ?? 4;
       const sbDoms = sb?.highlightDoms;
+      const sbLabelDoms = sb?.labelDoms;
+      const sbLabelNodes = sb?.labelNodes;
       const hiDomSet = sbDoms && sbDoms.length ? new Set(sbDoms) : fDom ? new Set([fDom]) : null;
+      const labelDomSet = sbLabelDoms ? new Set(sbLabelDoms) : hiDomSet;
+      const labelNodeSet = sbLabelNodes ? new Set(sbLabelNodes) : null;
 
       const k = H / 2 / Math.tan((cam.fov * Math.PI) / 360);
       const act = selId || hoverId;
@@ -1009,22 +1048,45 @@ export default function PharmaGalaxy3D({
 
       N.forEach((n) => {
         project(n.pos, n);
-        n.rpx = (n.r * k) / Math.max(1, n.dist);
-        if (n.vis && n.rpx > 3) discs.push(n);
+        n.rpx = (n.r * gs * k) / Math.max(1, n.dist);
+        if (
+          n.vis &&
+          n.rpx > 3 &&
+          ((labelMode !== 'spotlight' && labelMode !== 'focusedCluster') || n.on)
+        ) {
+          discs.push(n);
+        }
       });
 
-      const put = (x: { el: HTMLElement; w: number; h: number; on: boolean }, show: boolean, px: number, py: number) => {
-        if (show) {
+      const sbWeights = sb?.domWeights;
+      const sf = sb?.sceneFloat ?? 0;
+      const screen1Fade = sbWeights ? Math.max(0, Math.min(1, 1 - (sf - 0.15) / 0.35)) : 1;
+
+      const put = (
+        x: { el: HTMLElement; w: number; h: number; on: boolean },
+        show: boolean,
+        px: number,
+        py: number,
+        opacityMul = 1,
+      ) => {
+        const effShow = show && opacityMul > 0.02;
+        if (effShow) {
           x.el.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0)`;
           boxes.push([px - 3, py - 1, px + x.w + 3, py + x.h + 1]);
         }
-        if (show !== x.on) {
-          x.on = show;
-          x.el.classList.toggle('on', show);
+        if (sbWeights) {
+          x.el.style.opacity = effShow ? opacityMul.toFixed(3) : '0';
+        } else if (x.el.style.opacity) {
+          x.el.style.opacity = '';
+        }
+        const interactiveOn = effShow && (!sbWeights || opacityMul > 0.35);
+        if (interactiveOn !== x.on) {
+          x.on = interactiveOn;
+          x.el.classList.toggle('on', interactiveOn);
         }
       };
 
-      // Screen 3 & Screen 6: hide all labels cleanly to prevent clutter
+      // Screen 3: hide all labels cleanly to prevent clutter
       if (labelMode === 'none') {
         domLabs.forEach((x) => put(x, false, 0, 0));
         labs.forEach((x) => {
@@ -1087,23 +1149,38 @@ export default function PharmaGalaxy3D({
       const tmpProj = { sx: 0, sy: 0, vis: false, dist: 0 };
       domLabs.forEach((x) => {
         const s = x.s;
-        // In Screens 2, 4, 5 hide non-focused domain titles completely
-        if (labelMode === 'focusedNodesOnly' && (!hiDomSet || !hiDomSet.has(s.d))) {
+        const dw = sbWeights ? (sbWeights[s.d] ?? 0.25) : s.on ? 1 : 0.25;
+        let domAlpha = 1;
+        if (sbWeights) {
+          const spotAlpha = Math.max(0, Math.min(1, (dw - 0.45) / 0.42));
+          domAlpha = labelMode === 'screen1' ? Math.max(screen1Fade * 0.92, spotAlpha) : spotAlpha;
+          if (domAlpha <= 0.02 && (!act || !s.on)) {
+            put(x, false, 0, 0, 0);
+            return;
+          }
+        } else if (
+          (labelMode === 'focusedNodesOnly' || labelMode === 'focusedCluster') &&
+          (!hiDomSet || !hiDomSet.has(s.d))
+        ) {
+          put(x, false, 0, 0);
+          return;
+        } else if (labelMode === 'spotlight' && (!labelDomSet || !labelDomSet.has(s.d))) {
           put(x, false, 0, 0);
           return;
         }
         project(s.pos, tmpProj);
-        const rp = ((s.rad * k) / Math.max(1, tmpProj.dist)) * 0.82;
-        const px = tmpProj.sx - x.w / 2;
+        const rp = ((s.rad * gs * k) / Math.max(1, tmpProj.dist)) * 0.82;
+        const px = Math.max(12, Math.min(W - x.w - 12, tmpProj.sx - x.w / 2));
         let py = tmpProj.sy - rp - x.h - 4;
+        if (py < 12) py = tmpProj.sy + rp + 4;
         let show =
           sDomL && tmpProj.vis && px > -x.w && px < W && py > -x.h && py < H;
-        if (show && !free(px, py, x.w, x.h)) {
+        if (show && labelMode !== 'spotlight' && labelMode !== 'focusedCluster' && !free(px, py, x.w, x.h)) {
           py = tmpProj.sy + rp + 4;
           show = py < H && free(px, py, x.w, x.h);
         }
-        put(x, show, px, py);
-        x.el.classList.toggle('dimmed', !s.on);
+        put(x, show, px, py, act && s.on ? 1 : domAlpha);
+        x.el.classList.toggle('dimmed', !s.on && (!sbWeights || dw < 0.45));
       });
 
       let shownFocusedCount = 0;
@@ -1113,6 +1190,35 @@ export default function PharmaGalaxy3D({
       orderLabs.forEach((x) => {
         if (x.hot) return;
         const n = x.n;
+        const dw = sbWeights ? (sbWeights[n.dom] ?? 0.25) : n.on ? 1 : 0.25;
+        let nodeAlpha = 0.92;
+        if (sbWeights) {
+          const spotAlpha = Math.max(0, Math.min(1, (dw - 0.45) / 0.42)) * 0.94;
+          nodeAlpha = labelMode === 'screen1' ? Math.max(screen1Fade * 0.92, spotAlpha) : spotAlpha;
+        }
+        if (labelMode === 'spotlight') {
+          if (!labelNodeSet || !labelNodeSet.has(n.id) || !n.vis) {
+            put(x, false, 0, 0, 0);
+            return;
+          }
+          const g = Math.max(4, n.rpx) + 5;
+          const px = Math.max(12, Math.min(W - x.w - 12, n.sx - x.w / 2));
+          const py = Math.max(12, Math.min(H - x.h - 12, n.sy + g));
+          const inFrame = n.sx > -24 && n.sx < W + 24 && n.sy > -24 && n.sy < H + 24;
+          put(x, sNodeL && inFrame && free(px - 2, py, x.w + 4, x.h, n), px, py, nodeAlpha);
+          return;
+        }
+        if (labelMode === 'focusedCluster') {
+          if (sbWeights) {
+            if (nodeAlpha <= 0.02) {
+              put(x, false, 0, 0, 0);
+              return;
+            }
+          } else if (!hiDomSet || !hiDomSet.has(n.dom)) {
+            put(x, false, 0, 0, 0);
+            return;
+          }
+        }
         if (labelMode === 'focusedNodesOnly') {
           if (
             !hiDomSet ||
@@ -1121,19 +1227,20 @@ export default function PharmaGalaxy3D({
             shownFocusedCount >= maxNodeLabels ||
             (perDomCount[n.dom] || 0) >= perDomLimit
           ) {
-            put(x, false, 0, 0);
+            put(x, false, 0, 0, 0);
             return;
           }
         }
+        const activeOrLit = sbWeights ? nodeAlpha > 0.02 || !!act : n.on;
         let show =
           sNodeL &&
           n.vis &&
-          n.on &&
+          activeOrLit &&
           n.sx > 0 &&
           n.sx < W &&
           n.sy > 0 &&
           n.sy < H &&
-          (n.rpx > 2.6 || !!act);
+          (n.rpx > (labelMode === 'focusedCluster' ? 1.8 : 2.6) || !!act);
         let px = 0;
         let py = 0;
         if (show) {
@@ -1161,7 +1268,7 @@ export default function PharmaGalaxy3D({
           shownFocusedCount += 1;
           perDomCount[n.dom] = (perDomCount[n.dom] || 0) + 1;
         }
-        put(x, show, px, py);
+        put(x, show, px, py, nodeAlpha);
       });
     };
 
@@ -1177,16 +1284,26 @@ export default function PharmaGalaxy3D({
       } = propsRef.current;
 
       const sbDoms = sb?.highlightDoms;
+      const sbNodes = sb?.highlightNodes;
+      const sbOrbitDoms = sb?.highlightOrbitDoms;
       const hiDomSet = sbDoms && sbDoms.length ? new Set(sbDoms) : fd ? new Set([fd]) : null;
+      const hiNodeSet = sbNodes && sbNodes.length ? new Set(sbNodes) : null;
+      const hiOrbitDomSet = sbOrbitDoms && sbOrbitDoms.length ? new Set(sbOrbitDoms) : hiDomSet;
       const act = selId || hoverId;
       N.forEach((n) => {
-        n.on = act ? curM.nbr[act].has(n.id) : hiDomSet ? hiDomSet.has(n.dom) : true;
+        n.on = act
+          ? curM.nbr[act].has(n.id)
+          : hiNodeSet
+            ? hiNodeSet.has(n.id)
+            : hiDomSet
+              ? hiDomSet.has(n.dom)
+              : true;
       });
       sys.forEach((s) => {
         s.on = act
           ? [...curM.nbr[act]].some((i) => byId[i].dom === s.d)
-          : hiDomSet
-            ? hiDomSet.has(s.d)
+          : hiOrbitDomSet
+            ? hiOrbitDomSet.has(s.d)
             : true;
       });
 
@@ -1194,6 +1311,8 @@ export default function PharmaGalaxy3D({
       thick.list = [];
       const isHi = (k: SimLink) =>
         hi && ((k.l.f === hi.a && k.l.t === hi.b) || (k.l.f === hi.b && k.l.t === hi.a));
+
+      const hasSpotlight = !!(hiDomSet || hiNodeSet);
 
       LK.forEach((k) => {
         const touch = act && (k.l.f === act || k.l.t === act);
@@ -1208,11 +1327,35 @@ export default function PharmaGalaxy3D({
           }
           return;
         }
-        const show = hiDomSet
-          ? hiDomSet.has(k.a.dom) || hiDomSet.has(k.b.dom)
-          : curScope !== 'top' || k.strong;
-        if (touch) thick.list.push([k, k.l.p ? 0.22 : 0.36 + 0.6 * k.t, 0]);
-        else if (show) thin.list.push([k, base * (act ? 0.22 : hi ? 0.4 : 1), 0]);
+        if (touch) {
+          thick.list.push([k, k.l.p ? 0.22 : 0.36 + 0.6 * k.t, 0]);
+          return;
+        }
+        if (sb?.domWeights) {
+          if (curScope !== 'top' || k.strong || k.a.dom === k.b.dom) {
+            thin.list.push([k, base, 0]);
+          }
+          return;
+        }
+        if (hasSpotlight) {
+          const bothLit = k.a.on && k.b.on;
+          const eitherLit = k.a.on || k.b.on;
+          const sameLitDom = hiDomSet && hiDomSet.has(k.a.dom) && hiDomSet.has(k.b.dom);
+          if (bothLit || (sameLitDom && k.strong)) {
+            if (k.a.dom !== k.b.dom || k.strong) {
+              thick.list.push([k, k.l.p ? 0.18 : 0.32 + 0.52 * k.t, 0.08]);
+            } else {
+              thin.list.push([k, base * 0.9, 0]);
+            }
+          } else if (eitherLit && k.strong) {
+            thin.list.push([k, base * (hiDomSet && hiDomSet.size === 1 ? 0.1 : 0.28), 0]);
+          } else if (curScope !== 'top' || k.strong) {
+            thin.list.push([k, base * 0.25, 0]);
+          }
+          return;
+        }
+        const show = curScope !== 'top' || k.strong;
+        if (show) thin.list.push([k, base * (act ? 0.22 : hi ? 0.4 : 1), 0]);
       });
 
       selRing.visible = !!selId;
@@ -1238,9 +1381,17 @@ export default function PharmaGalaxy3D({
     const fillLines = (L: LineBucket) => {
       const P = L.pos.array as Float32Array;
       const C = L.col.array as Float32Array;
+      const sbWeights = propsRef.current.storyboard?.domWeights;
+      const modulateContinuous = !!(sbWeights && !propsRef.current.selectedId && !hoverId && !propsRef.current.highlightEdge);
       let o = 0;
       L.list.forEach(([k, I, wh]) => {
         ctrl(k);
+        let effI = I;
+        if (modulateContinuous) {
+          const avgDim = (k.a.dim + k.b.dim) * 0.5;
+          const hotBoost = k.a.dim > 0.7 && k.b.dim > 0.7 ? (k.strong ? 1.45 : 1.18) : 1.0;
+          effI = I * avgDim * hotBoost;
+        }
         let px = ca.x;
         let py = ca.y;
         let pz = ca.z;
@@ -1254,9 +1405,9 @@ export default function PharmaGalaxy3D({
           const r = k.ca.r + (k.cb.r - k.ca.r) * t;
           const g = k.ca.g + (k.cb.g - k.ca.g) * t;
           const b = k.ca.b + (k.cb.b - k.ca.b) * t;
-          const nr = (r + (1 - r) * wh) * I * e;
-          const ng = (g + (1 - g) * wh) * I * e;
-          const nb = (b + (1 - b) * wh) * I * e;
+          const nr = (r + (1 - r) * wh) * effI * e;
+          const ng = (g + (1 - g) * wh) * effI * e;
+          const nb = (b + (1 - b) * wh) * effI * e;
           P[o] = px;
           P[o + 1] = py;
           P[o + 2] = pz;
@@ -1319,19 +1470,30 @@ export default function PharmaGalaxy3D({
     };
 
     // Raycaster + Screen-Space Proximity Fallback Hit Test
+    const isPickableNode = (n: SimNode) => {
+      const sb = propsRef.current.storyboard;
+      if (sb?.domWeights) {
+        return (sb.domWeights[n.dom] ?? 0) >= 0.45 || (!!propsRef.current.selectedId && n.on);
+      }
+      const hiDoms = sb?.highlightDoms;
+      if (!hiDoms || !hiDoms.length) return true;
+      return n.on || hiDoms.includes(n.dom);
+    };
+
     const hit = (): SimNode | null => {
       if (!ptr) return null;
       ndc.set((ptr.x / W) * 2 - 1, -(ptr.y / H) * 2 + 1);
       raycaster.setFromCamera(ndc, cam);
       const intersects = raycaster.intersectObjects(ballMeshes, false);
-      if (intersects.length > 0) {
-        const hitId = intersects[0].object.userData.nodeId as string | undefined;
-        if (hitId && byId[hitId]) return byId[hitId];
+      for (const hitObj of intersects) {
+        const hitId = hitObj.object.userData.nodeId as string | undefined;
+        const hitNode = hitId ? byId[hitId] : undefined;
+        if (hitNode && isPickableNode(hitNode)) return hitNode;
       }
       let best: SimNode | null = null;
       let bd = 1e9;
       N.forEach((n) => {
-        if (!n.vis) return;
+        if (!n.vis || !isPickableNode(n)) return;
         const d = Math.hypot(ptr!.x - n.sx, ptr!.y - n.sy);
         const r = Math.max(9, n.rpx * 1.25 + 3);
         if (d < r && n.dist < bd) {
@@ -1375,6 +1537,8 @@ export default function PharmaGalaxy3D({
       const d = down;
       down = null;
       if (!d || d.moved || e.button !== 0 || performance.now() - d.at > 600) return;
+      const curSb = propsRef.current.storyboard;
+      if (curSb && !curSb.interactiveHero && !curSb.interactivePick) return;
       if ((e.target as HTMLElement)?.closest('.s3-dom, .s3-lab')) return;
       onMove(e);
       const n = hit();
@@ -1431,6 +1595,7 @@ export default function PharmaGalaxy3D({
       rotY: propsRef.current.storyboard?.rotY ?? 0,
       elevation: propsRef.current.storyboard?.elevation ?? elev(),
       opacity: propsRef.current.storyboard?.globalOpacity ?? 1,
+      lookAt: new THREE.Vector3(0, 0, 0),
     };
 
     const frame = (ts: number) => {
@@ -1448,10 +1613,15 @@ export default function PharmaGalaxy3D({
       } = propsRef.current;
 
       const idle = !selId && !hoverId && !reduce;
-      if (idle) T += dt;
+      if (idle && !sb) T += dt;
+
+      const lerpAlpha = 1 - Math.exp(-dt * 4.2);
 
       if (sb) {
-        const lerpAlpha = 1 - Math.exp(-dt * 5.2);
+        const targetGScale = sb.galaxyScale ?? 1;
+        galaxyRoot.scale.setScalar(
+          galaxyRoot.scale.x + (targetGScale - galaxyRoot.scale.x) * lerpAlpha,
+        );
         sbCur.ox += (sb.viewOffsetX - sbCur.ox) * lerpAlpha;
         sbCur.oy += (sb.viewOffsetY - sbCur.oy) * lerpAlpha;
         sbCur.distScale += (sb.distScale - sbCur.distScale) * lerpAlpha;
@@ -1459,14 +1629,23 @@ export default function PharmaGalaxy3D({
         sbCur.elevation += (sb.elevation - sbCur.elevation) * lerpAlpha;
         sbCur.opacity += (sb.globalOpacity - sbCur.opacity) * lerpAlpha;
 
+        centroidOf(sb.focusPairFrom, _lookFrom);
+        centroidOf(sb.focusPairTo, _lookTo);
+        _desiredLook.copy(_lookFrom).lerp(_lookTo, sb.focusPairT ?? 0);
+        sbCur.lookAt.lerp(_desiredLook, lerpAlpha);
+
         if (
-          Math.abs(sbCur.ox - lastAppliedOx) > 0.0004 ||
-          Math.abs(sbCur.oy - lastAppliedOy) > 0.0004
+          Math.abs(sbCur.ox - lastAppliedOx) > 0.0002 ||
+          Math.abs(sbCur.oy - lastAppliedOy) > 0.0002
         ) {
           lastAppliedOx = sbCur.ox;
           lastAppliedOy = sbCur.oy;
-          if ((Math.abs(sbCur.ox) > 0.0005 || Math.abs(sbCur.oy) > 0.0005) && W >= 1024) {
-            cam.setViewOffset(W, H, Math.round(W * sbCur.ox), Math.round(H * sbCur.oy), W, H);
+          const xScale = W >= 1024 ? 1 : W >= 640 ? 0.72 : 0.35;
+          const yScale = W >= 640 ? 1 : 0.72;
+          const effOx = sbCur.ox * xScale;
+          const effOy = sbCur.oy * yScale;
+          if (Math.abs(effOx) > 0.0004 || Math.abs(effOy) > 0.0004) {
+            cam.setViewOffset(W, H, W * effOx, H * effOy, W, H);
           } else {
             cam.clearViewOffset();
           }
@@ -1474,10 +1653,16 @@ export default function PharmaGalaxy3D({
         }
 
         const settledAtHero =
-          Math.abs(sbCur.rotY - sb.rotY) < 0.04 &&
+          sbCur.lookAt.lengthSq() < 4 &&
           Math.abs(sbCur.distScale - sb.distScale) < 0.04;
         const isInteractiveHero = !!sb.interactiveHero && !tween && (wasHeroInteractive || settledAtHero);
         controls.enabled = isInteractiveHero;
+
+        if (!sb.interactiveHero && tween) {
+          tween = null;
+          cam.fov = FOV;
+          cam.updateProjectionMatrix();
+        }
 
         if (isInteractiveHero) {
           const curR = cam.position.length();
@@ -1485,20 +1670,24 @@ export default function PharmaGalaxy3D({
             heroBaseAz = Math.atan2(cam.position.x, cam.position.z);
           }
           wasHeroInteractive = true;
-          controls.autoRotate = rot && idle && !tween && !fDom;
+          controls.autoRotate = rot && idle && !fDom;
           controls.update();
         } else {
           wasHeroInteractive = false;
           if (!tween) {
             const az = heroBaseAz + sbCur.rotY;
-            const elAng = Math.max(0.28, Math.min(1.25, sbCur.elevation));
+            const elAng = Math.max(0.24, Math.min(1.25, sbCur.elevation));
             const dist = Math.max(120, baseDist() * sbCur.distScale);
-            const tx = Math.sin(az) * Math.cos(elAng) * dist;
-            const ty = Math.sin(elAng) * dist;
-            const tz = Math.cos(az) * Math.cos(elAng) * dist;
-            cam.position.lerp(tmp.set(tx, ty, tz), lerpAlpha);
-            controls.target.set(0, 0, 0);
-            cam.lookAt(0, 0, 0);
+            tmp
+              .set(
+                Math.sin(az) * Math.cos(elAng) * dist,
+                Math.sin(elAng) * dist,
+                Math.cos(az) * Math.cos(elAng) * dist,
+              )
+              .add(sbCur.lookAt);
+            cam.position.lerp(tmp, lerpAlpha);
+            controls.target.copy(sbCur.lookAt);
+            cam.lookAt(sbCur.lookAt);
           }
         }
       } else {
@@ -1528,47 +1717,73 @@ export default function PharmaGalaxy3D({
         if (u >= 1) tween = null;
       }
 
-      const ga = sb ? Math.max(0.03, Math.min(1, sbCur.opacity)) : 1;
+      const ga = sb ? Math.max(0.0, Math.min(1, sbCur.opacity)) : 1;
       bloom.strength = 0.3 * ga;
       thin.m.opacity = ga;
       thick.m.opacity = ga;
       (sparks.material as THREE.PointsMaterial).opacity = ga;
       (coreGlow.material as THREE.SpriteMaterial).opacity = 0.036 * ga;
       (dust.material as THREE.PointsMaterial).opacity = 0.56 * ga;
-      (farStars.material as THREE.PointsMaterial).opacity = 0.48 * Math.max(0.22, ga);
+      (farStars.material as THREE.PointsMaterial).opacity = 0.48 * Math.max(0.12, ga);
 
+      const actId = selId || hoverId;
+      const sbWeights = sb?.domWeights;
       N.forEach((n) => {
-        if (n.ring && idle) {
+        if (n.ring && idle && !sb) {
           place(n);
           n.g?.position.copy(n.pos);
         }
-        const to = n.on ? 1 : 0;
-        n.dim += (to - n.dim) * 0.16;
+        let to: number;
+        if (sbWeights) {
+          if (actId) {
+            to = n.on ? 1 : 0.18;
+          } else {
+            const baseW = sbWeights[n.dom] ?? 0.25;
+            to =
+              baseW < 0.35 && !reduce
+                ? baseW + 0.035 * Math.sin(ts * 0.0018 + n.seed * 6.28)
+                : baseW;
+          }
+        } else {
+          to = n.on ? 1 : 0.08;
+        }
+        n.dim += (to - n.dim) * lerpAlpha;
         const hot = n.id === selId || n.id === hoverId ? 1 : 0;
         if (n.mat) {
           n.mat.uniforms.uDim.value = n.dim;
           n.mat.uniforms.uHi.value += (hot - n.mat.uniforms.uHi.value) * 0.2;
           n.mat.uniforms.uGlobalAlpha.value = ga;
           if (n.glow) {
-            n.glow.material.opacity = n.glowO * (0.06 + 0.94 * n.dim) * (1 + hot * 0.5) * ga;
+            n.glow.material.opacity = n.glowO * n.dim * (1 + hot * 0.5) * ga;
             const gs = n.r * n.glowK * (1 + hot * 0.25);
             n.glow.scale.set(gs, gs, 1);
           }
-          if (n.pring) n.pring.opacity = 0.24 * (0.1 + 0.9 * n.dim) * ga;
+          if (n.pring) n.pring.opacity = 0.24 * n.dim * ga;
         }
         if (n.ghost) {
-          n.ghost.material.opacity = 0.6 * (0.12 + 0.88 * n.dim) * ga;
+          n.ghost.material.opacity = 0.6 * n.dim * ga;
         }
       });
 
-      sys.forEach((s) => {
-        const to = s.on ? 1 : 0.25;
+      sys.forEach((s, idx) => {
+        const baseW = sbWeights ? (sbWeights[s.d] ?? 0.25) : 0.08;
+        const to = sbWeights
+          ? actId
+            ? s.on
+              ? 1
+              : 0.18
+            : baseW < 0.35 && !reduce
+              ? baseW + 0.035 * Math.sin(ts * 0.0018 + idx * 1.1)
+              : baseW
+          : s.on
+            ? 1
+            : 0.08;
         if (s.aura) {
-          s.aura.material.opacity += (0.055 * to * ga - s.aura.material.opacity) * 0.12;
+          s.aura.material.opacity += (0.055 * to * ga - s.aura.material.opacity) * lerpAlpha;
         }
         s.orbits.forEach((o) => {
           const mat = o.material as THREE.LineBasicMaterial;
-          mat.opacity += (0.3 * to * ga - mat.opacity) * 0.12;
+          mat.opacity += (0.3 * to * ga - mat.opacity) * lerpAlpha;
         });
       });
 
@@ -1587,7 +1802,7 @@ export default function PharmaGalaxy3D({
       if (!reduce) {
         (nearStars.material as THREE.PointsMaterial).opacity =
           (0.7 + 0.2 * Math.sin(ts * 0.0013)) * Math.max(0.28, ga);
-        dust.rotation.y -= dt * 0.006;
+        if (!sb) dust.rotation.y -= dt * 0.006;
       }
 
       if (isSoftwareGl) {
@@ -1620,8 +1835,12 @@ export default function PharmaGalaxy3D({
       cam.aspect = W / H;
       const ox = propsRef.current.storyboard ? sbCur.ox : propsRef.current.viewOffsetX || 0;
       const oy = propsRef.current.storyboard ? sbCur.oy : propsRef.current.viewOffsetY || 0;
-      if ((Math.abs(ox) > 0.0005 || Math.abs(oy) > 0.0005) && W >= 1024) {
-        cam.setViewOffset(W, H, Math.round(W * ox), Math.round(H * oy), W, H);
+      const xScale = W >= 1024 ? 1 : W >= 640 ? 0.72 : 0.35;
+      const yScale = W >= 640 ? 1 : 0.72;
+      const effOx = ox * xScale;
+      const effOy = oy * yScale;
+      if (Math.abs(effOx) > 0.0004 || Math.abs(effOy) > 0.0004) {
+        cam.setViewOffset(W, H, W * effOx, H * effOy, W, H);
       } else {
         cam.clearViewOffset();
       }
@@ -1713,7 +1932,15 @@ export default function PharmaGalaxy3D({
 
   useEffect(() => {
     sceneCtrlRef.current?.markDirty();
-  }, [selectedId, focusDom, scope, highlightEdge, storyboard?.highlightDoms?.join(',')]);
+  }, [
+    selectedId,
+    focusDom,
+    scope,
+    highlightEdge,
+    storyboard?.highlightDoms?.join(','),
+    storyboard?.highlightNodes?.join(','),
+    storyboard?.highlightOrbitDoms?.join(','),
+  ]);
 
   useEffect(() => {
     if (!flyOnFocus) return;

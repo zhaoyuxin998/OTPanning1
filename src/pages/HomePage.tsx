@@ -15,10 +15,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AimedFooter } from '../components/AimedFooter';
 import type { AimedModalState } from '../components/AimedModals';
 import type { AppRoute } from '../components/Navbar';
-import PharmaGalaxy3D, {
-  type GalaxyStoryboardState,
-  type GalaxyTooltip,
-} from '../components/PharmaGalaxy3D';
+import PharmaGalaxy3D, { type GalaxyStoryboardState, type GalaxyTooltip } from '../components/PharmaGalaxy3D';
 import GalaxyTooltipCard from '../components/GalaxyTooltipCard';
 import {
   CASE_STUDIES,
@@ -36,6 +33,8 @@ interface HomePageProps {
 }
 
 interface KeyframePose {
+  focusDoms: string[] | null;
+  galaxyScale: number;
   viewOffsetX: number;
   viewOffsetY: number;
   distScale: number;
@@ -45,61 +44,77 @@ interface KeyframePose {
 }
 
 const STORYBOARD_POSES: KeyframePose[] = [
-  // Screen 1: Hero 3-screen carousel — compact galaxy on right (~65%)
+  // Screen 1: 首屏 3 轮播 Banner — 右置全景展示与一级域标签
   {
+    focusDoms: null,
+    galaxyScale: 1,
     viewOffsetX: -0.17,
     viewOffsetY: 0.02,
-    distScale: 1.38,
+    distScale: 0.96,
     rotY: 0,
     elevation: 0.64,
     globalOpacity: 1.0,
   },
-  // Screen 2: Product Core Capabilities — rotate 65 deg, push in so clusters frame top/bottom
+  // Screen 2: 核心功能数字 — 微幅扇区摆动 (+14°) + 纵深微推，聚焦「药物研发」星团
   {
-    viewOffsetX: 0,
-    viewOffsetY: 0.04,
-    distScale: 0.54,
-    rotY: (65 * Math.PI) / 180,
-    elevation: 0.42,
-    globalOpacity: 0.92,
-  },
-  // Screen 3: AIMed 智能体 — pull far back, dim galaxy to 15%, deep-space backdrop
-  {
-    viewOffsetX: 0,
-    viewOffsetY: 0,
-    distScale: 1.55,
-    rotY: 2.05,
-    elevation: 0.78,
-    globalOpacity: 0.15,
-  },
-  // Screen 4: 数据底座 — spiral close-up at left 32% (viewOffsetX: +0.18)
-  {
-    viewOffsetX: 0.18,
-    viewOffsetY: 0.02,
-    distScale: 0.58,
-    rotY: 2.9,
-    elevation: 0.5,
+    focusDoms: ['rd'],
+    galaxyScale: 1,
+    viewOffsetX: -0.22,
+    viewOffsetY: -0.1,
+    distScale: 0.78,
+    rotY: 0.24,
+    elevation: 0.56,
     globalOpacity: 1.0,
   },
-  // Screen 5: 应用示例 — elevate to upper-right 68% (viewOffsetX: -0.18, viewOffsetY: +0.14)
+  // Screen 3: AIMed 智能体 — 避让文字区平移 + 反向微摆 (-15°)，聚焦「生物医学基础」星团
   {
-    viewOffsetX: -0.18,
-    viewOffsetY: 0.14,
-    distScale: 0.82,
-    rotY: 3.8,
-    elevation: 0.56,
-    globalOpacity: 0.95,
-  },
-  // Screen 6: Partner Marquee & Footer — panoramic top-down at 25% opacity fading to bottom
-  {
-    viewOffsetX: 0,
+    focusDoms: ['biomed'],
+    galaxyScale: 1,
+    viewOffsetX: 0.24,
     viewOffsetY: 0.04,
-    distScale: 1.16,
-    rotY: 4.65,
-    elevation: 0.95,
-    globalOpacity: 0.25,
+    distScale: 0.76,
+    rotY: -0.26,
+    elevation: 0.54,
+    globalOpacity: 1.0,
+  },
+  // Screen 4: 数据底座 — 右侧平移 + 微摆 (+16°)，聚焦「临床试验」星团
+  {
+    focusDoms: ['clinical'],
+    galaxyScale: 1,
+    viewOffsetX: -0.24,
+    viewOffsetY: 0.04,
+    distScale: 0.76,
+    rotY: 0.28,
+    elevation: 0.54,
+    globalOpacity: 1.0,
+  },
+  // Screen 5: 应用场景 — 左下避让 + 微摆 (-14°)，聚焦「注册与市场」星团
+  {
+    focusDoms: ['market'],
+    galaxyScale: 1,
+    viewOffsetX: 0.22,
+    viewOffsetY: -0.12,
+    distScale: 0.78,
+    rotY: -0.24,
+    elevation: 0.52,
+    globalOpacity: 1.0,
+  },
+  // Screen 6: 合作生态 + 页脚 — 柔和拉远与微摆 (+10°)，聚焦「人与机构」星团并渐隐至页脚
+  {
+    focusDoms: ['party'],
+    galaxyScale: 1,
+    viewOffsetX: -0.2,
+    viewOffsetY: 0.14,
+    distScale: 0.84,
+    rotY: 0.18,
+    elevation: 0.54,
+    globalOpacity: 0.9,
   },
 ];
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
 
 const CORE_CAPABILITY_METRICS = [
   {
@@ -149,10 +164,6 @@ const CORE_CAPABILITY_METRICS = [
 ] as const;
 
 const CASE_SHORT_LABELS = ['立项复核', '专利 FTO', '注册核查'] as const;
-
-function lerpNum(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
 
 function CaseEmblem({
   symbol,
@@ -219,7 +230,7 @@ export default function HomePage({
   const [slideIdx, setSlideIdx] = useState(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
 
-  // 3D Galaxy interactive & 6-screen storyboard state
+  // 3D Galaxy interactive state
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [manualFocusDom, setManualFocusDom] = useState<string | null>(null);
   const [pickAnchor, setPickAnchor] = useState<{ x: number; y: number } | null>(null);
@@ -244,26 +255,21 @@ export default function HomePage({
   const [activeCaseIdx, setActiveCaseIdx] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
-  // Continuous storyboard scroll state [0..5] + tail fade [0..1]
+  // Scroll storyboard state
   const [scrollMeta, setScrollMeta] = useState({
     sceneFloat: 0,
     nearestScene: 0,
     scrollY: 0,
     bottomFade: 0,
   });
-  const [isContentBlurred, setIsContentBlurred] = useState(false);
   const [hideHeroDock, setHideHeroDock] = useState(false);
 
   const heroTitleRef = useRef<HTMLHeadingElement | null>(null);
   const screen1Ref = useRef<HTMLElement | null>(null);
   const screen2Ref = useRef<HTMLElement | null>(null);
-  const screen2ContentRef = useRef<HTMLDivElement | null>(null);
   const screen3Ref = useRef<HTMLElement | null>(null);
-  const screen3ContentRef = useRef<HTMLDivElement | null>(null);
   const screen4Ref = useRef<HTMLElement | null>(null);
-  const screen4ContentRef = useRef<HTMLDivElement | null>(null);
   const screen5Ref = useRef<HTMLElement | null>(null);
-  const screen5ContentRef = useRef<HTMLDivElement | null>(null);
   const screen6Ref = useRef<HTMLElement | null>(null);
   const controlsDockRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -376,21 +382,20 @@ export default function HomePage({
     return () => window.clearInterval(timer);
   }, [carouselPaused, scrollMeta.nearestScene, selectedId, manualFocusDom]);
 
-  // Reset node popup/focus when switching hero banners so every banner shows panoramic view
+  // Reset node popup/focus when switching hero banners or crossing storyboard screens
   useEffect(() => {
     setSelectedId(null);
     setManualFocusDom(null);
     setPickAnchor(null);
-  }, [slideIdx]);
+  }, [slideIdx, scrollMeta.nearestScene]);
 
-  // Track viewport size for tooltip bounds
+  // Measure viewport
   useEffect(() => {
-    const updateSize = () => {
+    const syncSize = () =>
       setViewportSize({ w: window.innerWidth, h: window.innerHeight });
-    };
-    updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+    syncSize();
+    window.addEventListener('resize', syncSize);
+    return () => window.removeEventListener('resize', syncSize);
   }, []);
 
   // Forward wheel events over Screen 1 bottom 3D control dock when zoomEnabled is active
@@ -420,15 +425,13 @@ export default function HomePage({
     return () => dock.removeEventListener('wheel', handleDockWheel);
   }, [zoomEnabled, scrollMeta.nearestScene]);
 
-  // Scroll-driven 6-screen continuous storyboard keyframe tracking
+  // Continuous scroll listener for 6-screen camera choreography
   useEffect(() => {
     let rafId = 0;
     const computeScroll = () => {
       rafId = 0;
       const vh = window.innerHeight || 800;
       const y = window.scrollY;
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - vh);
-
       const refs = [
         screen1Ref.current,
         screen2Ref.current,
@@ -437,49 +440,38 @@ export default function HomePage({
         screen5Ref.current,
         screen6Ref.current,
       ];
-
-      const anchors = refs.map((el, idx) => {
-        if (idx === 0) return 0;
-        if (!el) return (idx / 5) * maxScroll;
-        const rect = el.getBoundingClientRect();
-        const docTop = rect.top + y;
-        if (idx === 5) {
-          return Math.min(maxScroll, Math.max(0, docTop - vh * 0.18));
-        }
-        return Math.max(0, docTop + rect.height * 0.5 - vh * 0.5);
-      });
-
-      for (let i = 1; i < anchors.length; i++) {
-        if (anchors[i] <= anchors[i - 1]) anchors[i] = anchors[i - 1] + 100;
-      }
+      const anchors = refs.map((el, i) => (el ? el.offsetTop : i * vh));
 
       let sceneFloat = 0;
       if (y <= anchors[0]) {
         sceneFloat = 0;
-      } else if (y >= anchors[5]) {
-        sceneFloat = 5;
+      } else if (y >= anchors[anchors.length - 1]) {
+        sceneFloat = anchors.length - 1;
       } else {
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < anchors.length - 1; i++) {
           if (y >= anchors[i] && y <= anchors[i + 1]) {
-            const rawT = (y - anchors[i]) / Math.max(1, anchors[i + 1] - anchors[i]);
-            const smoothT = rawT * rawT * (3 - 2 * rawT);
-            sceneFloat = i + smoothT;
+            const span = Math.max(1, anchors[i + 1] - anchors[i]);
+            sceneFloat = i + (y - anchors[i]) / span;
             break;
           }
         }
       }
 
-      const bottomFade =
-        y > anchors[5]
-          ? Math.max(0, Math.min(1, (y - anchors[5]) / Math.max(120, maxScroll - anchors[5])))
-          : 0;
+      const footerEl = screen6Ref.current;
+      let bottomFade = 0;
+      if (footerEl) {
+        const footerTop = footerEl.offsetTop;
+        const fadeStart = footerTop + Math.max(80, vh * 0.14);
+        const fadeSpan = Math.max(240, vh * 0.45);
+        bottomFade = Math.max(0, Math.min(1, (y - fadeStart) / fadeSpan));
+      }
 
       const titleRect = heroTitleRef.current?.getBoundingClientRect();
       setHideHeroDock(y > 20 && (titleRect ? titleRect.top <= 76 : true));
 
       setScrollMeta({
         sceneFloat,
-        nearestScene: Math.round(sceneFloat),
+        nearestScene: Math.max(0, Math.min(5, Math.round(sceneFloat))),
         scrollY: y,
         bottomFade,
       });
@@ -499,126 +491,70 @@ export default function HomePage({
     };
   }, []);
 
-  // aimed1214 background blur-on-settle / restore-on-scroll behavior (crisp on Hero & open 3D scroll handoff)
-  useEffect(() => {
-    let settleTimer = 0;
-    let lastScrollY = window.scrollY;
-
-    const isViewingContentSection = () => {
-      const vh = window.innerHeight || 800;
-      const inBox = (el: HTMLElement | null, topRatio: number, bottomRatio: number) => {
-        if (!el) return false;
-        const r = el.getBoundingClientRect();
-        return r.top <= vh * topRatio && r.bottom >= vh * bottomRatio;
-      };
-      if (inBox(screen2ContentRef.current, 0.56, 0.18)) return true;
-      if (inBox(screen3ContentRef.current, 0.56, 0.28)) return true;
-      if (inBox(screen4ContentRef.current, 0.44, 0.22)) return true;
-      if (inBox(screen5ContentRef.current, 0.52, 0.22)) return true;
-      if (screen6Ref.current && screen6Ref.current.getBoundingClientRect().top <= vh * 0.68) {
-        return true;
-      }
-      return false;
-    };
-
-    const onScroll = () => {
-      const currentY = window.scrollY;
-      if (Math.abs(currentY - lastScrollY) < 0.5) return;
-      lastScrollY = currentY;
-
-      window.clearTimeout(settleTimer);
-      setIsContentBlurred(false);
-
-      if (!isViewingContentSection()) {
-        return;
-      }
-
-      settleTimer = window.setTimeout(() => {
-        if (isViewingContentSection()) {
-          setIsContentBlurred(true);
-        }
-      }, 250);
-    };
-
-    const onResize = () => {
-      lastScrollY = window.scrollY;
-      setIsContentBlurred(isViewingContentSection());
-    };
-
-    if (isViewingContentSection()) {
-      settleTimer = window.setTimeout(() => {
-        if (isViewingContentSection()) {
-          setIsContentBlurred(true);
-        }
-      }, 250);
-    }
-
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => {
-      window.clearTimeout(settleTimer);
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onResize);
-    };
-  }, []);
-
-  // Derive interpolated storyboard camera & label policy for PharmaGalaxy3D
-  const storyboardState = useMemo<GalaxyStoryboardState>(() => {
+  const storyboardState: GalaxyStoryboardState = useMemo(() => {
     const { sceneFloat, nearestScene, scrollY, bottomFade } = scrollMeta;
-    const i0 = Math.max(0, Math.min(4, Math.floor(sceneFloat)));
-    const i1 = Math.min(5, i0 + 1);
-    const t = sceneFloat - i0;
+    const clamped = Math.max(0, Math.min(STORYBOARD_POSES.length - 1, sceneFloat));
+    const i0 = Math.floor(clamped);
+    const i1 = Math.min(STORYBOARD_POSES.length - 1, i0 + 1);
+    const rawT = clamped - i0;
+    const t =
+      rawT < 0.5
+        ? 4 * rawT * rawT * rawT
+        : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
     const p0 = STORYBOARD_POSES[i0];
     const p1 = STORYBOARD_POSES[i1];
+    const pNearest = STORYBOARD_POSES[nearestScene] ?? STORYBOARD_POSES[0];
 
-    const isScreen3Workbench = nearestScene === 2 && sceneFloat < 2.38;
+    const galaxyScale = 1;
+    const viewOffsetX = lerpNum(p0.viewOffsetX, p1.viewOffsetX, t);
+    const viewOffsetY = lerpNum(p0.viewOffsetY, p1.viewOffsetY, t);
+    const distScale = lerpNum(p0.distScale, p1.distScale, t);
+    const rotY = Math.max(-0.314, Math.min(0.314, lerpNum(p0.rotY, p1.rotY, t)));
+    const elevation = lerpNum(p0.elevation, p1.elevation, t);
+    const baseOpacity = lerpNum(p0.globalOpacity, p1.globalOpacity, t);
 
-    // On Screen 6 + Footer, softly fade from 0.25 down toward 0.03 at the very bottom;
-    // in Screen 3->4 handoff (图二), lift opacity back cleanly so the zoomed 3D stage is crisp.
-    let baseOpacity = lerpNum(p0.globalOpacity, p1.globalOpacity, t);
-    if (sceneFloat >= 2.38 && sceneFloat < 3.0) {
-      baseOpacity = Math.max(baseOpacity, lerpNum(0.42, 1.0, (sceneFloat - 2.38) / 0.62));
-    }
-    const globalOpacity =
-      nearestScene === 5 ? Math.max(0.03, baseOpacity * (1 - bottomFade * 0.88)) : baseOpacity;
+    const finalOpacity = Math.max(
+      0,
+      Math.min(1, baseOpacity * (1 - bottomFade)),
+    );
 
-    let highlightDoms: string[] | null = null;
-    let labelMode: GalaxyStoryboardState['labelMode'] = 'screen1';
-    const maxNodeLabels = 4;
-
-    if (nearestScene === 0) {
-      // All 3 banners show panoramic galaxy by default and restore to panoramic after hover or click-away
-      highlightDoms = manualFocusDom ? [manualFocusDom] : null;
-      labelMode = 'screen1';
-    } else if (isScreen3Workbench) {
-      highlightDoms = null;
-      labelMode = 'none';
-    } else if (nearestScene === 5) {
-      highlightDoms = ['party'];
-      labelMode = 'none';
-    } else {
-      // Screens 2 (图一), Screen 3->4 handoff (图二), Screen 4, Screen 5: show all labels like Screen 1
-      highlightDoms = manualFocusDom ? [manualFocusDom] : null;
-      labelMode = 'screen1';
-    }
-
-    const interactivePick = !isContentBlurred && !isScreen3Workbench && nearestScene !== 5;
+    const isScreen1 = sceneFloat < 0.5;
+    const highlightDoms = isScreen1
+      ? manualFocusDom
+        ? [manualFocusDom]
+        : null
+      : pNearest.focusDoms;
+    const highlightOrbitDoms = isScreen1 ? null : pNearest.focusDoms;
+    const labelMode: GalaxyStoryboardState['labelMode'] = isScreen1
+      ? 'screen1'
+      : sceneFloat >= 4.5 && bottomFade > 0.45
+        ? 'none'
+        : 'focusedNodesOnly';
 
     return {
-      viewOffsetX: lerpNum(p0.viewOffsetX, p1.viewOffsetX, t),
-      viewOffsetY: lerpNum(p0.viewOffsetY, p1.viewOffsetY, t),
-      distScale: lerpNum(p0.distScale, p1.distScale, t),
-      rotY: lerpNum(p0.rotY, p1.rotY, t),
-      elevation: lerpNum(p0.elevation, p1.elevation, t),
-      globalOpacity,
+      galaxyScale,
+      sceneFloat,
+      viewOffsetX,
+      viewOffsetY,
+      distScale,
+      rotY,
+      elevation,
+      globalOpacity: finalOpacity,
       highlightDoms,
+      highlightNodes: null,
+      highlightOrbitDoms,
+      focusPairFrom: p0.focusDoms,
+      focusPairTo: p1.focusDoms,
+      focusPairT: t,
       labelMode,
-      maxNodeLabels,
+      labelDoms: isScreen1 ? null : pNearest.focusDoms,
+      labelNodes: null,
+      maxNodeLabels: 3,
       interactiveHero: nearestScene === 0 && scrollY < 28,
-      interactivePick,
+      interactivePick: !(nearestScene === 5 && bottomFade > 0.45),
     };
-  }, [scrollMeta, manualFocusDom, isContentBlurred]);
+  }, [scrollMeta, manualFocusDom]);
 
   const selectedNodeInfo = useMemo(() => {
     if (!selectedId || !ONTOLOGY_MODEL.byId[selectedId]) return null;
@@ -669,52 +605,37 @@ export default function HomePage({
     };
   }, [selectedId, manualFocusDom]);
 
-  const canInteract3D =
-    !isContentBlurred &&
-    !(scrollMeta.nearestScene === 2 && scrollMeta.sceneFloat < 2.38) &&
-    scrollMeta.nearestScene !== 5;
+  const canInteract3D = !(scrollMeta.nearestScene === 5 && scrollMeta.bottomFade > 0.45);
 
   return (
     <div className="relative min-h-screen bg-[#0B192C]">
-      {/* Fixed Background 3D Stage */}
+      {/* Fixed Full-Screen 3D Galaxy Stage (position: fixed; inset: 0; z-index: 0; interactive across Screens 1-6) */}
       <div
         ref={stageRef}
         className={`fixed inset-0 z-0 ${canInteract3D ? '' : 'pointer-events-none'}`}
       >
-        <div
-          className="h-full w-full will-change-[filter,opacity]"
-          style={{
-            filter: isContentBlurred ? 'blur(7px)' : 'blur(0px)',
-            opacity: isContentBlurred ? 0.52 : 1,
-            transition: reducedMotion
-              ? 'none'
-              : 'filter 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease',
+        <PharmaGalaxy3D
+          model={ONTOLOGY_MODEL}
+          selectedId={canInteract3D ? selectedId : null}
+          focusDom={scrollMeta.nearestScene === 0 ? manualFocusDom : null}
+          scope={scope}
+          flow={flow}
+          autoRotate={autoRotate}
+          zoomEnabled={zoomEnabled}
+          resetSignal={resetSignal}
+          flyOnFocus={false}
+          storyboard={storyboardState}
+          onPick={(id, anchor) => {
+            setSelectedId(id);
+            if (id) {
+              if (anchor) setPickAnchor(anchor);
+            } else {
+              setManualFocusDom(null);
+              setPickAnchor(null);
+            }
           }}
-        >
-          <PharmaGalaxy3D
-            model={ONTOLOGY_MODEL}
-            selectedId={selectedId}
-            focusDom={manualFocusDom}
-            scope={scope}
-            flow={flow}
-            autoRotate={autoRotate}
-            zoomEnabled={zoomEnabled}
-            resetSignal={resetSignal}
-            viewOffsetX={-0.17}
-            viewOffsetY={0.02}
-            scaleFactor={1.38}
-            flyOnFocus={false}
-            storyboard={storyboardState}
-            onPick={(id, anchor) => {
-              setSelectedId(id);
-              if (id) {
-                if (anchor) setPickAnchor(anchor);
-              } else {
-                setManualFocusDom(null);
-                setPickAnchor(null);
-              }
-            }}
-            onFocusDom={(d, anchor) => {
+          onFocusDom={(d, anchor) => {
+            if (scrollMeta.nearestScene === 0) {
               const nextDom = manualFocusDom === d ? null : d;
               setManualFocusDom(nextDom);
               if (nextDom) {
@@ -725,10 +646,18 @@ export default function HomePage({
                 setSelectedId(null);
                 setPickAnchor(null);
               }
-            }}
-            onHoverTip={setHoverTip}
-          />
-        </div>
+            } else {
+              const leadNode = ONTOLOGY_MODEL.domOf[d]?.ns[0];
+              if (leadNode) {
+                const nextId = selectedId === leadNode.id ? null : leadNode.id;
+                setSelectedId(nextId);
+                if (nextId && anchor) setPickAnchor(anchor);
+                else if (!nextId) setPickAnchor(null);
+              }
+            }
+          }}
+          onHoverTip={setHoverTip}
+        />
 
         {canInteract3D && (
           <GalaxyTooltipCard
@@ -740,14 +669,14 @@ export default function HomePage({
         )}
       </div>
 
-      {/* Node Detail Popup anchored right below the clicked node/domain subject across all 3 banners, Screen 2 (图一), and Handoff (图二) */}
+      {/* Node Detail Popup anchored right below the clicked node/domain subject */}
       {selectedNodeInfo && canInteract3D && (() => {
         const cardW = 288;
         const cardEstH = 310;
         const left = pickAnchor
           ? Math.max(16, Math.min(pickAnchor.x - cardW / 2, viewportSize.w - cardW - 16))
           : Math.max(16, viewportSize.w - cardW - 40);
-        const preferredTop = pickAnchor ? pickAnchor.y + 12 : 96;
+        const preferredTop = pickAnchor ? pickAnchor.y + 12 : 84;
         const top =
           preferredTop + cardEstH <= viewportSize.h - 16
             ? Math.max(80, preferredTop)
@@ -823,7 +752,7 @@ export default function HomePage({
       {/* Foreground 6-Screen Content Flow */}
       <main className="pointer-events-none relative z-10">
         {/* ============================================================
-            SCREEN 1: 首屏 3 张轮播 Banner（右置紧凑青紫 3D 星系）
+            SCREEN 1: 首屏 3 张轮播 Banner + 右置 3D 星系全景
             ============================================================ */}
         <section
           id="chapter-01"
@@ -1001,11 +930,10 @@ export default function HomePage({
               <span>回到全景</span>
             </button>
           </div>
-        </section>
+          </section>
 
         {/* ============================================================
             SCREEN 2: 产品核心功能与优势 · 4 列等宽醒目大数字展示
-            （置于画面中下部，配合 3D 星系旋转 65° 分散至上下边缘零遮挡）
             ============================================================ */}
         <section
           id="chapter-capabilities"
@@ -1013,8 +941,8 @@ export default function HomePage({
           aria-label="第 2 屏：产品核心功能与优势"
           className="relative mx-auto flex min-h-[calc(100vh-68px)] max-w-7xl flex-col justify-center px-5 md:px-10 py-10 sm:py-14"
         >
-          <div ref={screen2ContentRef} className="w-full space-y-6">
-            <div className="pointer-events-auto flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="w-full space-y-6">
+            <div className="pointer-events-auto glass-panel-subtle rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2.5 text-xs font-semibold text-[#33D2CF]">
                   <span
@@ -1038,14 +966,12 @@ export default function HomePage({
               </button>
             </div>
 
-            {/* 1:1 aimed1214 解决方案 Asymmetric Diagonal Plates + Full-Bleed Action Footer */}
+            {/* 1:1 aimed1214 解决方案 Asymmetric Diagonal Plates */}
             <div className="pointer-events-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               {CORE_CAPABILITY_METRICS.map((item) => (
                 <article
                   key={item.id}
-                  onMouseEnter={() => setManualFocusDom(item.focusDom)}
-                  onMouseLeave={() => setManualFocusDom(null)}
-                  className="aimed-solution-card group relative overflow-hidden glass-panel rounded-none rounded-tr-[28px] rounded-bl-[28px] flex flex-col justify-between"
+                  className="aimed-solution-card glass-panel group relative overflow-hidden rounded-none rounded-tr-[28px] rounded-bl-[28px] flex flex-col justify-between"
                 >
                   {/* Stepped Geometric Architectural Corner Motif */}
                   <svg
@@ -1102,7 +1028,6 @@ export default function HomePage({
 
         {/* ============================================================
             SCREEN 3: AIMed 智能体（1:1 复刻 aimed1214 #chapter-02）
-            （相机拉远压暗至 15% 并隐藏全部标签，纯深空微光背景）
             ============================================================ */}
         <section
           id="chapter-02"
@@ -1110,8 +1035,8 @@ export default function HomePage({
           aria-label="第 3 屏：AIMed 智能体工作平台操作演示"
           className="relative mx-auto flex min-h-[calc(100vh-68px)] max-w-7xl items-center px-5 md:px-10 py-6 sm:py-8"
         >
-          <div ref={screen3ContentRef} className="w-full space-y-4 sm:space-y-5">
-            <div className="pointer-events-auto text-center">
+          <div className="w-full space-y-4 sm:space-y-5">
+            <div className="pointer-events-auto glass-panel-subtle rounded-2xl px-6 py-4 max-w-3xl mx-auto text-center">
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-white">
                 AIMed{' '}
                 <span className="bg-gradient-to-r from-[#33D2CF] to-[#A8A9FA] bg-clip-text text-transparent">
@@ -1123,7 +1048,7 @@ export default function HomePage({
               </p>
             </div>
 
-            <div className="pointer-events-auto w-full glass-panel-strong rounded-3xl overflow-hidden">
+            <div className="pointer-events-auto w-full glass-panel rounded-3xl overflow-hidden">
               {/* Card Top Bar */}
               <div className="px-6 sm:px-8 py-3 bg-white/[0.04] border-b border-white/12 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
                 <span className="inline-flex items-center gap-2 font-semibold text-[#33D2CF]">
@@ -1378,7 +1303,6 @@ export default function HomePage({
 
         {/* ============================================================
             SCREEN 4: 数据底座（1:1 复刻 aimed1214 #chapter-05 4×2 网格大卡片）
-            （左 32% 留白展示 3D 青紫轨道星团特写 + 右侧 4×2 磨砂大卡片）
             ============================================================ */}
         <section
           id="chapter-05"
@@ -1387,8 +1311,8 @@ export default function HomePage({
           className="relative mx-auto flex min-h-screen max-w-7xl items-center px-5 md:px-10 py-20"
         >
           {/* Full max-w-7xl width matching Screen 2 & Screen 3; external header matching 应用示例 */}
-          <div ref={screen4ContentRef} className="w-full space-y-6">
-            <div className="pointer-events-auto flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="w-full space-y-6">
+            <div className="pointer-events-auto glass-panel-subtle rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2.5 text-xs font-semibold text-[#33D2CF]">
                   <span
@@ -1408,15 +1332,13 @@ export default function HomePage({
             </div>
 
             {/* Distinct Form: Single Unified Architectural Matrix Ledger Divided by 1px Hairlines */}
-            <div className="pointer-events-auto glass-panel-strong rounded-2xl overflow-hidden">
+            <div className="pointer-events-auto glass-panel rounded-2xl overflow-hidden">
               {/* 4x2 Hairline-Separated Matrix Ledger Matching AIMed Data Base */}
               <div className="grid grid-cols-2 lg:grid-cols-4 bg-white/[0.02]">
                 {DATA_METRICS.map((metric, idx) => (
                   <button
                     key={metric.id}
                     type="button"
-                    onMouseEnter={() => setManualFocusDom(metric.focusDom ?? null)}
-                    onMouseLeave={() => setManualFocusDom(null)}
                     onClick={() => onOpenModal({ kind: 'data' })}
                     className={`text-left p-6 sm:p-8 hover:bg-[#A8A9FA]/[0.08] transition-colors cursor-pointer flex flex-col justify-between gap-2 border-white/12 ${
                       idx < 4 ? 'border-b' : ''
@@ -1440,7 +1362,7 @@ export default function HomePage({
               </div>
             </div>
 
-            <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="pointer-events-auto glass-panel-subtle rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-200/85 leading-relaxed">
                 来源为 AIMed 2026 年 11 月产品介绍，统计范围为医药领域结构化对象及关系，数字采用公司统计口径。
               </p>
@@ -1461,7 +1383,6 @@ export default function HomePage({
 
         {/* ============================================================
             SCREEN 5: 应用场景 / 应用示例（1:1 复刻 aimed1214 #chapter-04）
-            （相机抬升至右上方 68%，卡片置于中下部偏左，形成对角线避让构图）
             ============================================================ */}
         <section
           id="chapter-04"
@@ -1469,8 +1390,8 @@ export default function HomePage({
           aria-label="第 5 屏：应用场景与证据复核示例"
           className="relative mx-auto flex min-h-screen max-w-7xl items-center px-5 md:px-10 py-20"
         >
-          <div ref={screen5ContentRef} className="w-full space-y-6">
-            <div className="pointer-events-auto flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="w-full space-y-6">
+            <div className="pointer-events-auto glass-panel-subtle rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2.5 text-xs font-semibold text-[#33D2CF]">
                   <span
@@ -1512,7 +1433,7 @@ export default function HomePage({
               </div>
             </div>
 
-            <div className="pointer-events-auto glass-panel-strong rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+            <div className="pointer-events-auto glass-panel rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
               <div className="lg:col-span-6 relative min-h-[280px] sm:min-h-[340px] lg:min-h-[420px] bg-[#061222]">
                 {!activeCase.imageUrl || failedImages[activeCase.id] ? (
                   <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-[#0F2744] to-[#08172B]">
@@ -1594,7 +1515,6 @@ export default function HomePage({
 
         {/* ============================================================
             SCREEN 6: 合作伙伴横向无限滚动 Marquee + 1:1 底部转化区与页脚
-            （相机全景俯瞰并柔和降至 25% 后随滚动平滑渐隐至 #0B192C）
             ============================================================ */}
         <section
           id="chapter-07"
@@ -1603,7 +1523,7 @@ export default function HomePage({
           className="relative w-full pt-20"
         >
           <div className="mx-auto max-w-7xl px-5 md:px-10 pb-12 space-y-6">
-            <div className="pointer-events-auto flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="pointer-events-auto glass-panel-subtle rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2.5 text-xs font-semibold text-[#33D2CF]">
                   <span
@@ -1622,13 +1542,13 @@ export default function HomePage({
               </div>
             </div>
 
-            {/* Horizontal Infinite Marquee (No Outer Border, Visible Placeholder Surface) */}
+            {/* Horizontal Infinite Marquee (No Outer Border, Visible High-Contrast Frosted Surface) */}
             <div className="pointer-events-auto aimed-marquee-viewport overflow-hidden py-2">
               <div className="aimed-marquee-track gap-4">
                 {[...CASE_LOGOS, ...CASE_LOGOS].map((item, idx) => (
                   <div
                     key={`${item.id}-${idx}`}
-                    className="group flex w-72 shrink-0 items-center gap-4 rounded-xl border border-white/15 bg-[#0F2442]/85 px-5 py-4 transition-[border-color,background-color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-[#33D2CF]/50 hover:bg-[#142D52]"
+                    className="glass-panel-subtle group flex w-72 shrink-0 items-center gap-4 rounded-xl px-5 py-4 transition-[border-color,background-color,transform] duration-200 hover:-translate-y-0.5 hover:border-[#33D2CF]/50"
                   >
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#33D2CF]/35 bg-gradient-to-br from-[#33D2CF]/20 to-[#5B57D9]/25">
                       <CaseEmblem symbol={item.symbol} />
